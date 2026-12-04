@@ -1,15 +1,19 @@
 import React, { useState } from 'react';
 import { useAuth } from './AuthContext';
-import VerifyOTP from './VerifyOTP';
+import VerifyEmailScreen from './VerifyEmailScreen';
 import ReCAPTCHA from 'react-google-recaptcha';
+
+const PENDING_EMAIL_KEY = 'blogify:pendingVerificationEmail';
 
 const Register = ({ onToggle }) => {
   const { register } = useAuth();
   const [formData, setFormData] = useState({ name: '', username: '', email: '', password: '', role: 'user' });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [verificationSent, setVerificationSent] = useState(false);
-  const [registeredEmail, setRegisteredEmail] = useState('');
+  const [verificationSent, setVerificationSent] = useState(() => Boolean(sessionStorage.getItem(PENDING_EMAIL_KEY)));
+  const [registeredEmail, setRegisteredEmail] = useState(() => sessionStorage.getItem(PENDING_EMAIL_KEY) || '');
+  const [emailSent, setEmailSent] = useState(true);
+  const [notice, setNotice] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [recaptchaToken, setRecaptchaToken] = useState(null);
 
@@ -32,50 +36,31 @@ const Register = ({ onToggle }) => {
     if (!result.success) {
       setError(result.message);
     } else if (result.requiresVerification) {
+      const email = result.email || formData.email;
+      setRegisteredEmail(email);
+      setEmailSent(result.emailSent !== false);
+      setNotice(result.message || '');
       setVerificationSent(true);
-      setRegisteredEmail(formData.email);
+      sessionStorage.setItem(PENDING_EMAIL_KEY, email);
     }
     setLoading(false);
   };
 
-  const handleOTPVerified = () => {
-    window.location.href = '/profile';
+  const handleBackToLogin = () => {
+    sessionStorage.removeItem(PENDING_EMAIL_KEY);
+    setVerificationSent(false);
+    setRegisteredEmail('');
+    if (onToggle) onToggle();
   };
 
   if (verificationSent) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#0a0a0f] px-4 py-8 relative overflow-hidden">
-        <div className="absolute top-1/4 -left-40 w-80 h-80 bg-indigo-500/10 rounded-full blur-[100px] pointer-events-none" />
-        <div className="w-full max-w-md relative z-10">
-          <div className="mb-8 text-center">
-            <pre className="text-[5px] leading-[5px] font-mono text-indigo-400 mx-auto mb-4 text-center select-none" aria-hidden="true">{`
-       +++++++
-       ++++++++
-       ++++++++
-        +++++++
-         ++++++
-        +++++++
-         ++++
-     +++++++++++
-      ++++++++++
-     ++++  +++= 
-      =++++++++
-        ++++++
-         ++++
-          ++
-          +
-`}</pre>
-            <h1 className="text-2xl font-bold text-white/95 mb-2">Verify Your Email</h1>
-            <p className="text-white/40 text-sm">We've sent a 6-digit code to your inbox</p>
-          </div>
-          <VerifyOTP email={registeredEmail} onVerified={handleOTPVerified} />
-          <div className="mt-8 text-center border-t border-white/[0.06] pt-6">
-            <button onClick={onToggle} className="text-sm text-white/30 hover:text-white/60 transition-colors">
-              Back to Login
-            </button>
-          </div>
-        </div>
-      </div>
+      <VerifyEmailScreen
+        email={registeredEmail}
+        emailSent={emailSent}
+        notice={notice}
+        onBackToLogin={handleBackToLogin}
+      />
     );
   }
 
@@ -211,7 +196,9 @@ const Register = ({ onToggle }) => {
         <p className="mt-4 text-center text-xs text-white/25 leading-relaxed">
           Registration requires email verification. We'll never share your email.
         </p>
-        <p>Please keep on this page until verification is complete.</p>
+        <p className="mt-2 text-center text-xs text-white/25 leading-relaxed">
+          Please keep this page open until verification is complete.
+        </p>
 
         <div className="mt-6 text-center border-t border-white/[0.06] pt-6">
           <p className="text-sm text-white/30">

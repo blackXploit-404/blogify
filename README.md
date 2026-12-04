@@ -36,7 +36,7 @@ A modern blogging platform built with MongoDB, Express, React, and Node.js. Curr
 - View individual blog posts
 - Delete blogs (author/admin only)
 - Markdown content rendering
-- Add usernames insated of random id 
+- Add usernames instead of random id 
 - Add Likes & Comment System
 - Add Profile & Customization options(Bio , Profile Pic , Social Links etc.)
 - Add admin verfication badge 

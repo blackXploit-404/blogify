@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useAuth } from './AuthContext';
+import VerifyEmailScreen from './VerifyEmailScreen';
 import ReCAPTCHA from 'react-google-recaptcha';
 import { useNavigate } from 'react-router-dom';
 
@@ -10,6 +11,7 @@ const Login = ({ onToggle, onForgotPassword }) => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [recaptchaToken, setRecaptchaToken] = useState(null);
+  const [unverifiedEmail, setUnverifiedEmail] = useState('');
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -28,12 +30,25 @@ const Login = ({ onToggle, onForgotPassword }) => {
 
     const result = await login(formData);
     if (!result.success) {
-      setError(result.message);
+      if (result.requiresVerification && result.email) {
+        setUnverifiedEmail(result.email);
+      } else {
+        setError(result.message);
+      }
     } else {
       navigate('/profile');
     }
     setLoading(false);
   };
+
+  if (unverifiedEmail) {
+    return (
+      <VerifyEmailScreen
+        email={unverifiedEmail}
+        onBackToLogin={() => setUnverifiedEmail('')}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[#0a0a0f] px-4 py-8 relative overflow-hidden">

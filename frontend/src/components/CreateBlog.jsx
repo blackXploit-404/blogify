@@ -63,9 +63,11 @@ const CreateBlog = ({ onBlogCreated }) => {
         autoDownloadFontAwesome: true,
         placeholder: 'Write your markdown content here...',
         minHeight: '420px',
+        sideBySideFullscreen: false,
         initialValue: formData.content,
         toolbar: ['bold', 'italic', 'strikethrough', 'heading', '|', 'quote', 'unordered-list', 'ordered-list', 'table', '|', 'link', 'image', '|', 'preview', 'side-by-side', 'fullscreen', '|', 'guide'],
       });
+      editorInstanceRef.current.toggleSideBySide();
     }
   };
 

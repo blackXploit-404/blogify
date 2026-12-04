@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { authAPI } from '../api';
+
+const RESEND_COOLDOWN_SECONDS = 60;
 
 const VerifyOTP = ({ email, onVerified }) => {
   const [otp, setOtp] = useState('');
@@ -7,12 +9,31 @@ const VerifyOTP = ({ email, onVerified }) => {
   const [error, setError] = useState('');
   const [verified, setVerified] = useState(false);
 
+  const [resendLoading, setResendLoading] = useState(false);
+  const [resendError, setResendError] = useState('');
+  const [resendMessage, setResendMessage] = useState('');
+  const [cooldown, setCooldown] = useState(0);
+
+  useEffect(() => {
+    if (cooldown <= 0) return undefined;
+    const timer = setInterval(() => {
+      setCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cooldown]);
+
   const handleVerify = async (e) => {
     e.preventDefault();
     setLoading(true);
     setError('');
 
     try {
+      if (!email) {
+        setError('We lost track of your email address. Please go back and register again.');
+        setLoading(false);
+        return;
+      }
+
       if (!otp || otp.length !== 6) {
         setError('OTP must be 6 digits');
         setLoading(false);
@@ -25,12 +46,40 @@ const VerifyOTP = ({ email, onVerified }) => {
         localStorage.setItem('token', response.data.token);
       }
 
+      sessionStorage.removeItem('blogify:pendingVerificationEmail');
       setVerified(true);
       if (onVerified) setTimeout(() => onVerified(), 1500);
     } catch (err) {
       setError(err.response?.data?.message || err.message || 'OTP verification failed');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResend = async () => {
+    if (!email) {
+      setResendError('We lost track of your email address. Please go back and register again.');
+      return;
+    }
+
+    setResendLoading(true);
+    setResendError('');
+    setResendMessage('');
+
+    try {
+      const response = await authAPI.resendVerification(email);
+      setResendMessage(response.data?.message || 'A new OTP has been sent to your email.');
+      setOtp('');
+      setError('');
+      setCooldown(RESEND_COOLDOWN_SECONDS);
+    } catch (err) {
+      const data = err.response?.data;
+      if (data?.retryAfter) {
+        setCooldown(Number(data.retryAfter) || 0);
+      }
+      setResendError(data?.message || data?.errors?.[0]?.msg || 'Could not resend the OTP. Please try again.');
+    } finally {
+      setResendLoading(false);
     }
   };
 
@@ -55,6 +104,8 @@ const VerifyOTP = ({ email, onVerified }) => {
         <input
           type="text"
           maxLength="6"
+          inputMode="numeric"
+          autoComplete="one-time-code"
           placeholder="000000"
           value={otp}
           onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
@@ -75,6 +126,24 @@ const VerifyOTP = ({ email, onVerified }) => {
         </div>
       )}
 
+      {resendMessage && (
+        <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-xl flex items-start gap-3">
+          <svg className="w-5 h-5 text-emerald-400 flex-shrink-0 mt-0.5" fill="currentColor" viewBox="0 0 20 20">
+            <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+          </svg>
+          <p className="text-emerald-300 text-sm font-medium">{resendMessage}</p>
+        </div>
+      )}
+
+      {resendError && (
+        <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-xl flex items-start gap-3">
+          <svg className="w-5 h-5 text-red-400 flex-shrink-0 mt-0.5" fill="currentColor" viewBox="0 0 20 20">
+            <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
+          </svg>
+          <p className="text-red-300 text-sm font-medium">{resendError}</p>
+        </div>
+      )}
+
       <button
         type="submit"
         disabled={loading || otp.length !== 6}
@@ -90,6 +159,18 @@ const VerifyOTP = ({ email, onVerified }) => {
           </span>
         ) : 'Verify OTP'}
       </button>
+
+      <div className="text-center text-sm">
+        <span className="text-white/30">Didn't get the code? </span>
+        <button
+          type="button"
+          onClick={handleResend}
+          disabled={resendLoading || cooldown > 0}
+          className="font-semibold text-indigo-400 hover:text-indigo-300 transition-colors disabled:text-white/25 disabled:cursor-not-allowed"
+        >
+          {resendLoading ? 'Sending...' : cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend code'}
+        </button>
+      </div>
     </form>
   );
 };

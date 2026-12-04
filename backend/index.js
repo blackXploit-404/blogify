@@ -89,8 +89,9 @@ app.use('/api/upload', require('./routes/upload'));
 app.use('/api/contact', require('./routes/contact'));
 
 app.get('/', (req, res) => {
-    res.json({ message: 'Blog App Backend API' });
+    res.send("Blogify Latest Prod Backend API Running Normally , any type of attacks without permission is strictly prohibited and for any security related bug reports please send detailed mail at security[at]devsecinnovations.tech");
 });
+
 
 app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);

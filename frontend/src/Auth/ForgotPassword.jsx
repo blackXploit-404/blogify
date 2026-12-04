@@ -1,5 +1,8 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import ReCAPTCHA from 'react-google-recaptcha';
 import { authAPI } from '../api';
+
+const RECAPTCHA_SITE_KEY = '6LfebVAsAAAAAP4BNWw8kJ-eEfhs9ZWsGG4eYSHn';
 
 const ForgotPassword = ({ onBackToLogin }) => {
   const [step, setStep] = useState('email');
@@ -9,19 +12,31 @@ const ForgotPassword = ({ onBackToLogin }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [recaptchaToken, setRecaptchaToken] = useState(null);
+  const [resetRecaptchaToken, setResetRecaptchaToken] = useState(null);
+  const requestCaptchaRef = useRef(null);
+  const resetCaptchaRef = useRef(null);
 
   const handleRequestOTP = async (e) => {
     e.preventDefault();
     setLoading(true);
     setError('');
 
+    if (!recaptchaToken) {
+      setError('Please verify the reCAPTCHA');
+      setLoading(false);
+      return;
+    }
+
     try {
-      const response = await authAPI.forgotPassword(email);
+      const response = await authAPI.forgotPassword({ email, recaptchaToken });
       setMessage(response.data.message);
       setStep('otp');
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to send reset OTP');
     } finally {
+      requestCaptchaRef.current?.reset();
+      setRecaptchaToken(null);
       setLoading(false);
     }
   };
@@ -43,13 +58,26 @@ const ForgotPassword = ({ onBackToLogin }) => {
       return;
     }
 
+    if (!resetRecaptchaToken) {
+      setError('Please verify the reCAPTCHA');
+      setLoading(false);
+      return;
+    }
+
     try {
-      const response = await authAPI.resetPassword({ email, otp, newPassword });
+      const response = await authAPI.resetPassword({
+        email,
+        otp,
+        newPassword,
+        recaptchaToken: resetRecaptchaToken
+      });
       setMessage(response.data.message);
       setStep('success');
     } catch (err) {
       setError(err.response?.data?.message || 'Password reset failed');
     } finally {
+      resetCaptchaRef.current?.reset();
+      setResetRecaptchaToken(null);
       setLoading(false);
     }
   };
@@ -124,6 +152,16 @@ const ForgotPassword = ({ onBackToLogin }) => {
               />
             </div>
 
+            <div className="flex justify-center pt-2">
+              <ReCAPTCHA
+                ref={requestCaptchaRef}
+                sitekey={RECAPTCHA_SITE_KEY}
+                onChange={setRecaptchaToken}
+                onExpired={() => setRecaptchaToken(null)}
+                theme="dark"
+              />
+            </div>
+
             <button
               type="submit"
               disabled={loading}
@@ -176,6 +214,16 @@ const ForgotPassword = ({ onBackToLogin }) => {
               />
             </div>
 
+            <div className="flex justify-center pt-2">
+              <ReCAPTCHA
+                ref={resetCaptchaRef}
+                sitekey={RECAPTCHA_SITE_KEY}
+                onChange={setResetRecaptchaToken}
+                onExpired={() => setResetRecaptchaToken(null)}
+                theme="dark"
+              />
+            </div>
+
             <button
               type="submit"
               disabled={loading || otp.length !== 6}
@@ -194,7 +242,14 @@ const ForgotPassword = ({ onBackToLogin }) => {
 
             <button
               type="button"
-              onClick={() => { setStep('email'); setError(''); setOtp(''); setNewPassword(''); }}
+              onClick={() => {
+                resetCaptchaRef.current?.reset();
+                setResetRecaptchaToken(null);
+                setStep('email');
+                setError('');
+                setOtp('');
+                setNewPassword('');
+              }}
               className="w-full py-2 text-sm text-white/30 hover:text-white/60 transition-colors"
             >
               Didn't receive the code? Try again

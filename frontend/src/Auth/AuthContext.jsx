@@ -41,9 +41,12 @@ export const AuthProvider = ({ children }) => {
       setUser(response.data.user);
       return { success: true };
     } catch (error) {
+      const data = error.response?.data;
       return { 
         success: false, 
-        message: error.response?.data?.message || 'Login failed' 
+        message: data?.message || 'Login failed',
+        requiresVerification: Boolean(data?.requiresVerification),
+        email: data?.email || ''
       };
     }
   };
@@ -51,15 +54,19 @@ export const AuthProvider = ({ children }) => {
   const register = async (userData) => {
     try {
       const response = await authAPI.register(userData);
+      const data = response.data || {};
       return { 
         success: true, 
-        message: response.data.message,
-        requiresVerification: true
+        message: data.message,
+        requiresVerification: data.requiresVerification !== false,
+        emailSent: data.emailSent !== false,
+        email: data.email || userData.email
       };
     } catch (error) {
+      const data = error.response?.data;
       return { 
         success: false, 
-        message: error.response?.data?.message || 'Registration failed' 
+        message: data?.message || data?.errors?.[0]?.msg || 'Registration failed' 
       };
     }
   };

@@ -4,6 +4,7 @@ const jwt = require('jsonwebtoken');
 const { body, validationResult } = require('express-validator');
 const User = require('../models/user');
 const { auth } = require('../middleware/auth');
+const { verifyRecaptcha } = require('../middleware/recaptcha');
 const { sendVerificationEmail, sendPasswordResetEmail, sendSuccessResetEmail, sendWelcomeEmail } = require('../utils/email');
 require('dotenv').config();
 const rateLimit = require('express-rate-limit');
@@ -25,6 +26,34 @@ const passwordResetLimiter = rateLimit({
     legacyHeaders: false,
 });
 
+const verificationLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    message: { message: 'Too many verification requests. Please try again later.' },
+    standardHeaders: true,
+    legacyHeaders: false,
+});
+
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000; // 1 minute between OTP resends
+
+const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
+
+
+const issueVerificationOtp = async (user) => {
+    const otp = user.generateOTP();
+    await user.save();
+
+    try {
+        await sendVerificationEmail({ toEmail: user.email, otp });
+        user.otpLastSentAt = new Date();
+        await user.save();
+        return { emailSent: true };
+    } catch (error) {
+        console.error('Failed to send verification email:', error);
+        return { emailSent: false };
+    }
+};
+
 const serializeUser = (user) => ({
     id: user._id,
     name: user.name,
@@ -43,7 +72,7 @@ const serializeUser = (user) => ({
     }
 });
 
-router.post('/register', [
+router.post('/register', verificationLimiter, [
     body('name').notEmpty().withMessage('Name is required'),
     body('username')
         .trim()
@@ -58,12 +87,31 @@ router.post('/register', [
             return res.status(400).json({ errors: errors.array() });
         }
 
-        const { name, username, email, password, role } = req.body;
+        const { name, username, password, role } = req.body;
+        const email = normalizeEmail(req.body.email);
         const normalizedUsername = username.trim().toLowerCase();
 
         const existingUser = await User.findOne({ email });
+
         if (existingUser) {
-            return res.status(400).json({ message: 'User already exists' });
+            if (existingUser.isVerified) {
+                return res.status(409).json({
+                    message: 'An account with this email already exists. Please log in.',
+                    code: 'EMAIL_IN_USE'
+                });
+            }
+
+           
+            const { emailSent } = await issueVerificationOtp(existingUser);
+
+            return res.status(200).json({
+                message: emailSent
+                    ? 'Your account is not verified yet. We sent a new OTP to your email.'
+                    : 'Your account is not verified yet, but we could not send the OTP email. Please request a new code.',
+                requiresVerification: true,
+                emailSent,
+                email: existingUser.email
+            });
         }
 
         const existingUsername = await User.findOne({ username: normalizedUsername });
@@ -81,17 +129,27 @@ router.post('/register', [
             role: role || 'user'
         });
 
-        const verificationOTP = user.generateOTP();
-        await user.save();
-
-        await sendVerificationEmail({ toEmail: user.email, otp: verificationOTP });
+        const { emailSent } = await issueVerificationOtp(user);
 
         res.status(201).json({
-            message: 'User registered. Please check your email for OTP.'
+            message: emailSent
+                ? 'User registered. Please check your email for the OTP.'
+                : 'Account created, but we could not send the OTP email. Please request a new code.',
+            requiresVerification: true,
+            emailSent,
+            email: user.email
         });
     } catch (error) {
         console.error(error);
-        res.status(500).json({ message: 'Failed to send verification email' });
+        if (error.code === 11000) {
+            const field = Object.keys(error.keyPattern || {})[0] || 'field';
+            return res.status(409).json({
+                message: field === 'username'
+                    ? 'Username is already taken'
+                    : 'An account with this email already exists. Please log in.'
+            });
+        }
+        res.status(500).json({ message: 'Registration failed. Please try again.' });
     }
 });
 
@@ -124,7 +182,11 @@ router.post('/login', [
         }
 
         if (!user.isVerified) {
-            return res.status(403).json({ message: 'Email not verified. Please check your inbox.' });
+            return res.status(403).json({
+                message: 'Email not verified. Please enter the OTP sent to your inbox or request a new one.',
+                requiresVerification: true,
+                email: user.email
+            });
         }
 
         const token = jwt.sign(
@@ -187,7 +249,8 @@ router.get('/verify-email', async (req, res) => {
 
 router.post('/verify-otp', async (req, res) => {
     try {
-        const { email, otp } = req.body;
+        const email = normalizeEmail(req.body.email);
+        const otp = String(req.body.otp || '').trim();
         console.log('OTP verification request:', email);
 
         if (!email || !otp) {
@@ -198,20 +261,29 @@ router.post('/verify-otp', async (req, res) => {
         console.log('User found:', user ? user.email : 'No user found');
 
         if (!user) {
-            return res.status(404).json({ message: 'User not found' });
+            return res.status(404).json({ message: 'User not found. Please register again.' });
         }
 
-        if (!user.otp || user.otp !== otp) {
+        if (user.isVerified) {
+            return res.status(400).json({ message: 'This email is already verified. Please log in.' });
+        }
+
+        if (!user.otp) {
+            return res.status(400).json({ message: 'No OTP found for this account. Please request a new one.' });
+        }
+
+        if (user.otp !== otp) {
             return res.status(400).json({ message: 'Invalid OTP' });
         }
 
-        if (user.otpExpiry < new Date()) {
+        if (!user.otpExpiry || user.otpExpiry < new Date()) {
             return res.status(400).json({ message: 'OTP has expired. Please request a new one.' });
         }
 
         user.isVerified = true;
         user.otp = undefined;
         user.otpExpiry = undefined;
+        user.otpLastSentAt = undefined;
         await user.save();
         console.log('User verified successfully:', user.email);
 
@@ -240,10 +312,8 @@ router.post('/verify-otp', async (req, res) => {
     }
 });
 
-// ─── Password Reset Flow ────────────────────────────────────────────
 
-// Step 1: Request password reset OTP
-router.post('/forgot-password', passwordResetLimiter, [
+router.post('/resend-verification', verificationLimiter, [
     body('email').isEmail().withMessage('Valid email is required')
 ], async (req, res) => {
     try {
@@ -252,10 +322,58 @@ router.post('/forgot-password', passwordResetLimiter, [
             return res.status(400).json({ errors: errors.array() });
         }
 
-        const { email } = req.body;
+        const email = normalizeEmail(req.body.email);
         const user = await User.findOne({ email });
 
-        // Always return success to prevent email enumeration
+        if (!user) {
+            return res.status(404).json({ message: 'No account found with this email. Please register.' });
+        }
+
+        if (user.isVerified) {
+            return res.status(400).json({ message: 'This email is already verified. Please log in.' });
+        }
+
+        if (user.otpLastSentAt) {
+            const elapsed = Date.now() - new Date(user.otpLastSentAt).getTime();
+            if (elapsed < OTP_RESEND_COOLDOWN_MS) {
+                const retryAfter = Math.ceil((OTP_RESEND_COOLDOWN_MS - elapsed) / 1000);
+                return res.status(400).json({
+                    message: `Please wait ${retryAfter}s before requesting another OTP.`,
+                    retryAfter
+                });
+            }
+        }
+
+        const { emailSent } = await issueVerificationOtp(user);
+        if (!emailSent) {
+            return res.status(502).json({ message: 'Could not send the verification email. Please try again shortly.' });
+        }
+
+        res.json({
+            message: 'A new OTP has been sent to your email.',
+            requiresVerification: true,
+            email: user.email
+        });
+    } catch (error) {
+        console.error('Resend verification error:', error);
+        res.status(500).json({ message: 'Server error while resending the OTP' });
+    }
+});
+
+// ─── Password Reset Flow ( note for devs )
+router.post('/forgot-password', passwordResetLimiter, verifyRecaptcha, [
+    body('email').isEmail().withMessage('Valid email is required')
+], async (req, res) => {
+    try {
+        const errors = validationResult(req);
+        if (!errors.isEmpty()) {
+            return res.status(400).json({ errors: errors.array() });
+        }
+
+        const { email: rawEmail } = req.body;
+        const email = normalizeEmail(rawEmail);
+        const user = await User.findOne({ email });
+
         if (!user) {
             return res.json({ message: 'If an account with that email exists, a reset OTP has been sent.' });
         }
@@ -272,8 +390,7 @@ router.post('/forgot-password', passwordResetLimiter, [
     }
 });
 
-// Step 2: Verify OTP and set new password
-router.post('/reset-password', passwordResetLimiter, [
+router.post('/reset-password', passwordResetLimiter, verifyRecaptcha, [
     body('email').isEmail().withMessage('Valid email is required'),
     body('otp').notEmpty().withMessage('OTP is required'),
     body('newPassword').isLength({ min: 6 }).withMessage('Password must be at least 6 characters')
@@ -284,7 +401,9 @@ router.post('/reset-password', passwordResetLimiter, [
             return res.status(400).json({ errors: errors.array() });
         }
 
-        const { email, otp, newPassword } = req.body;
+        const otp = String(req.body.otp || '').trim();
+        const newPassword = req.body.newPassword;
+        const email = normalizeEmail(req.body.email);
         const user = await User.findOne({ email });
 
         if (!user) {
@@ -304,7 +423,6 @@ router.post('/reset-password', passwordResetLimiter, [
         user.resetPasswordOtpExpiry = undefined;
         await user.save();
 
-        // Send password reset success email (fire and forget)
         sendSuccessResetEmail({ toEmail: user.email }).catch(err =>
             console.error('Failed to send password reset success email:', err)
         );
