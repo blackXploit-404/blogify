@@ -1,5 +1,4 @@
 import axios from 'axios';
-https://blogify-prod-latest.devsecinnovations.tech/api
 const API_BASE_URL = 'https://blogify-prod-latest.devsecinnovations.tech/api'; // latest prod endpoint.
 //const API_BASE_URL = 'http://localhost:3000/api/'; //for dev
  
