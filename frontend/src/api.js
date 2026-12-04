@@ -1,8 +1,8 @@
 import axios from 'axios';
-
-//const API_BASE_URL = 'https://blogify-backend-prod-latest.devsecinnovations.tech/api'; // latest prod endpoint.
-const API_BASE_URL = 'http://localhost:3000/api/'; //for dev
-
+https://blogify-prod-latest.devsecinnovations.tech/api
+const API_BASE_URL = 'https://blogify-prod-latest.devsecinnovations.tech/api'; // latest prod endpoint.
+//const API_BASE_URL = 'http://localhost:3000/api/'; //for dev
+ 
 const api = axios.create({
   baseURL: API_BASE_URL,
   headers: {
